@@ -80,7 +80,7 @@ class Vault:
 
     @staticmethod
     def _norm(text: str) -> str:
-        return text.strip().casefold()
+        return " ".join(text.split()).casefold()
 
     def get_or_create_token(
         self,

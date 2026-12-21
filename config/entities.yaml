@@ -1,5 +1,13 @@
 # Canonical categories: COMPANY, CLIENT, SUPPLIER, PRODUCT, PERSON
-# Add your real company, client, supplier, and product names here.
+# Add your real company, client, supplier, and product names here (or in ~/.veil/config/entities.yaml,
+# or via `veil entities add`). Both files are merged at runtime. Accepted entry shapes:
+#   CLIENT:
+#     - PT Alpha Food                              # plain name
+#     - canonical: PT Beta Nusantara               # name + aliases ("name:" also works)
+#       aliases: [Beta Nusantara, PBN]
+#   PRODUCT:
+#     Vanilla Seasoning X: [VSX]                    # mapping name -> aliases
+# Run `veil entities list` to confirm what veil actually loaded.
 entities:
   COMPANY: []
   CLIENT: []

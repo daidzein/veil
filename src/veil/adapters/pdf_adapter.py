@@ -75,7 +75,12 @@ def mask_pdf_visual_redact(
         terms = sorted(result.replacements, key=lambda r: len(r.original), reverse=True)
         for page in doc:
             for rec in terms:
-                for rect in page.search_for(rec.original):
+                # Names may be wrapped across lines in the extracted text; search the visual phrase instead
+                needle = " ".join(rec.original.split())
+                hits = page.search_for(needle) if needle else []
+                if not hits and needle != rec.original.strip():
+                    hits = page.search_for(rec.original)
+                for rect in hits:
                     page.add_redact_annot(rect, text=rec.token, fill=(0, 0, 0), text_color=(1, 1, 1))
             page.apply_redactions()
         doc.save(str(output_path))

@@ -13,6 +13,25 @@ from .vault import Vault
 TOKEN_SPAN_RE = re.compile(r"(\[[A-Z_]+_\d{2,}\])")
 
 
+def normalize_term(text: str) -> str:
+    """Case- and whitespace-insensitive key: 'PT  Alpha\\nFood' == 'pt alpha food'."""
+    return " ".join(str(text).split()).casefold()
+
+
+def _term_pattern(term: str) -> str:
+    # Any run of whitespace (spaces, NBSP, tabs, line breaks from PDF/Word wrapping) matches any other.
+    return r"\s+".join(re.escape(part) for part in term.split())
+
+
+def _build_alternation(terms) -> re.Pattern[str] | None:
+    """Single case-insensitive regex matching any term, longest first, on word boundaries."""
+    unique = sorted({t for t in terms if t and t.strip()}, key=len, reverse=True)
+    if not unique:
+        return None
+    body = "|".join(_term_pattern(t) for t in unique)
+    return re.compile(rf"(?<!\w)(?:{body})(?!\w)", re.IGNORECASE)
+
+
 @dataclass
 class ReplacementRecord:
     category: str
@@ -54,6 +73,28 @@ class MaskEngine:
         self.vault = vault
         self.entities = entities if entities is not None else load_entities()
         self.patterns_cfg = patterns_cfg if patterns_cfg is not None else load_patterns()
+        self._dict_lookup: dict[str, tuple[str, str, list[str]]] = {}
+        for cat, entries in self.entities.items():
+            for entry in entries or []:
+                canonical = str(entry.get("canonical") or "").strip()
+                if not canonical:
+                    continue
+                aliases = [str(a).strip() for a in entry.get("aliases", []) or [] if str(a).strip()]
+                for term in (canonical, *aliases):
+                    self._dict_lookup.setdefault(normalize_term(term), (str(cat).strip().upper(), canonical, aliases))
+        self._dict_re = _build_alternation(self._dict_lookup.keys())
+        self._vault_re_cache: tuple[int, re.Pattern[str] | None] | None = None
+
+    def lookup_entity(self, value: str) -> tuple[str, str, list[str]] | None:
+        """Return (category, canonical, aliases) if value is exactly a configured dictionary name/alias."""
+        return self._dict_lookup.get(normalize_term(value))
+
+    def _vault_regex(self) -> re.Pattern[str] | None:
+        size = len(self.vault.forward)
+        if self._vault_re_cache is None or self._vault_re_cache[0] != size:
+            terms = [normalize_term(t) for t in self.vault.forward if len(t.strip()) >= 2]
+            self._vault_re_cache = (size, _build_alternation(terms))
+        return self._vault_re_cache[1]
 
     @property
     def column_rules(self) -> dict[str, Any]:
@@ -70,41 +111,39 @@ class MaskEngine:
             key = (category, original, token)
             counts[key] = counts.get(key, 0) + 1
 
-        # Pass 1: Custom dictionary entities (longest-first, case-insensitive)
-        dict_terms: list[tuple[str, str, str, list[str]]] = []
-        for cat, entries in self.entities.items():
-            for entry in entries:
-                canonical = entry["canonical"]
-                aliases = entry.get("aliases", [])
-                all_names = [canonical, *aliases]
-                for term in all_names:
-                    if term:
-                        dict_terms.append((term, cat, canonical, aliases))
+        # Pass 1: Custom dictionary entities (longest-first, case-insensitive, whitespace-tolerant)
+        if self._dict_re is not None:
 
-        dict_terms.sort(key=lambda item: len(item[0]), reverse=True)
-        for term, cat, canonical, aliases in dict_terms:
-            pat = re.compile(rf"(?<!\w){re.escape(term)}(?!\w)", re.IGNORECASE)
-
-            def _sub_dict(match: re.Match[str], _cat: str = cat, _can: str = canonical, _al: list[str] = aliases) -> str:
-                tok = self.vault.get_or_create_token(_cat, match.group(0), canonical=_can, aliases=_al)
-                _record(_cat, match.group(0), tok)
+            def _sub_dict(match: re.Match[str]) -> str:
+                raw = match.group(0)
+                info = self._dict_lookup.get(normalize_term(raw))
+                if info is None:  # pragma: no cover - alternation only matches known terms
+                    return raw
+                cat, canonical, aliases = info
+                tok = self.vault.get_or_create_token(cat, raw, canonical=canonical, aliases=aliases)
+                _record(cat, raw, tok)
                 return tok
 
-            working = _replace_outside_tokens(working, pat, _sub_dict)
+            working = _replace_outside_tokens(working, self._dict_re, _sub_dict)
 
         # Pass 2: Existing session vault entries (propagates entities discovered in tables/other files)
-        vault_terms = sorted(self.vault.forward.items(), key=lambda kv: len(kv[0]), reverse=True)
-        for norm_term, token in vault_terms:
-            if not norm_term or len(norm_term) < 2:
-                continue
-            pat = re.compile(rf"(?<!\w){re.escape(norm_term)}(?!\w)", re.IGNORECASE)
-            cat = token.strip("[]").rsplit("_", 1)[0]
+        vault_re = self._vault_regex()
+        if vault_re is not None:
 
-            def _sub_vault(match: re.Match[str], _cat: str = cat, _tok: str = token) -> str:
-                _record(_cat, match.group(0), _tok)
-                return _tok
+            def _sub_vault(match: re.Match[str]) -> str:
+                raw = match.group(0)
+                tok = self.vault.forward.get(normalize_term(raw))
+                if tok is None:
+                    tok = next(
+                        (t for k, t in self.vault.forward.items() if normalize_term(k) == normalize_term(raw)),
+                        None,
+                    )
+                if tok is None:  # pragma: no cover
+                    return raw
+                _record(tok.strip("[]").rsplit("_", 1)[0], raw, tok)
+                return tok
 
-            working = _replace_outside_tokens(working, pat, _sub_vault)
+            working = _replace_outside_tokens(working, vault_re, _sub_vault)
 
         # Pass 3: Regex patterns (EMAIL, PHONE, NPWP_NIK, BATCH, SKU, etc.)
         for cat, spec in (self.patterns_cfg.get("patterns") or {}).items():

@@ -319,7 +319,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_mask.add_argument("--preview", action="store_true", help="Dry-run preview without writing output.")
     p_mask.add_argument("--no-scale", action="store_true", help="Disable proportional price scaling.")
     p_mask.add_argument("--scale-cols", help="Comma-separated extra price column names for Excel/CSV.")
-    p_mask.add_argument("--header-row", type=int, default=1, help="1-indexed header row for Excel/CSV (default: 1).")
+    p_mask.add_argument("--header-row", type=int, default=None, help="1-indexed header row for Excel/CSV (default: auto-detect).")
     p_mask.add_argument("--pdf-redact", action="store_true", help="Visually redact PDF in-place (requires pymupdf).")
     p_mask.set_defaults(func=_cmd_mask)
 
@@ -330,7 +330,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_unmask.add_argument("--preview", action="store_true", help="Dry-run preview without writing output.")
     p_unmask.add_argument("--no-unscale", action="store_true", help="Restore tokens without unscaling prices.")
     p_unmask.add_argument("--scale-cols", help="Comma-separated extra price column names for Excel/CSV.")
-    p_unmask.add_argument("--header-row", type=int, default=1, help="1-indexed header row for Excel/CSV (default: 1).")
+    p_unmask.add_argument("--header-row", type=int, default=None, help="1-indexed header row for Excel/CSV (default: auto-detect).")
     p_unmask.set_defaults(func=_cmd_unmask)
 
     p_sess = sub.add_parser("session", help="Manage local session vaults.")

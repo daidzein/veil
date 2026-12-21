@@ -106,23 +106,143 @@ def get_sessions_dir() -> Path:
     return ensure_veil_dirs() / "sessions"
 
 
-def load_entities() -> dict[str, list[dict[str, Any]]]:
-    data = yaml.safe_load(get_entities_path().read_text(encoding="utf-8")) or {}
-    raw = data.get("entities", {})
+# Plural / lowercase / Indonesian spellings users commonly type for the canonical categories
+_CATEGORY_SYNONYMS: dict[str, str] = {
+    "COMPANIES": "COMPANY",
+    "CLIENTS": "CLIENT",
+    "CUSTOMER": "CLIENT",
+    "CUSTOMERS": "CLIENT",
+    "SUPPLIERS": "SUPPLIER",
+    "VENDOR": "SUPPLIER",
+    "VENDORS": "SUPPLIER",
+    "PRODUCTS": "PRODUCT",
+    "PERSONS": "PERSON",
+    "PEOPLE": "PERSON",
+}
+_CANONICAL_KEYS = ("canonical", "name", "value", "term")
+_KNOWN_CATEGORIES = frozenset(DEFAULT_ENTITIES["entities"])
+
+
+def _normalize_category(cat: Any) -> str:
+    cat_upper = str(cat).strip().upper().replace(" ", "_").replace("-", "_")
+    return _CATEGORY_SYNONYMS.get(cat_upper, cat_upper)
+
+
+def _as_str_list(value: Any) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        return [str(v).strip() for v in value if v is not None and str(v).strip()]
+    text = str(value).strip()
+    return [text] if text else []
+
+
+def _normalize_entries(entries: Any) -> list[dict[str, Any]]:
+    """Accept every reasonable YAML shape for a category's entries.
+
+    - ``CLIENT: PT Alpha``                         (single string - NOT iterated char by char)
+    - ``CLIENT: [PT Alpha, PT Beta]``              (list of strings)
+    - ``CLIENT: [{canonical|name: .., aliases: ..}]``  (aliases may be a list or a single string)
+    - ``CLIENT: {PT Alpha: [Alpha], PT Beta: }``   (mapping canonical -> aliases)
+    """
+    out: list[dict[str, Any]] = []
+    if entries is None:
+        return out
+    if isinstance(entries, dict):
+        if any(k in entries for k in _CANONICAL_KEYS):
+            entries = [entries]
+        else:
+            entries = [{"canonical": k, "aliases": v} for k, v in entries.items()]
+    elif not isinstance(entries, (list, tuple)):
+        entries = [entries]
+
+    for item in entries:
+        if item is None:
+            continue
+        if isinstance(item, dict):
+            canonical = next((item[k] for k in _CANONICAL_KEYS if item.get(k) not in (None, "")), None)
+            if canonical is None and len(item) == 1:
+                # - PT Alpha: [Alpha, PA]
+                (canonical, aliases_raw), = item.items()
+            else:
+                aliases_raw = item.get("aliases", item.get("alias"))
+            if canonical is None or not str(canonical).strip():
+                continue
+            canonical_s = str(canonical).strip()
+            aliases = [a for a in _as_str_list(aliases_raw) if a.casefold() != canonical_s.casefold()]
+            out.append({"canonical": canonical_s, "aliases": aliases})
+        else:
+            text = str(item).strip()
+            if text:
+                out.append({"canonical": text, "aliases": []})
+    return out
+
+
+def _parse_entities_file(path: Path) -> dict[str, list[dict[str, Any]]]:
+    if not path.exists():
+        return {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}
+    if not isinstance(data, dict):
+        return {}
+    raw = data.get("entities")
+    if not isinstance(raw, dict):
+        raw = {}
+    # Also accept categories written at the YAML root (forgotten / mis-indented "entities:" key)
+    raw = dict(raw)
+    for key, val in data.items():
+        if key == "entities" or not isinstance(key, str):
+            continue
+        if _normalize_category(key) in _KNOWN_CATEGORIES:
+            raw.setdefault(key, val)
+
     normalized: dict[str, list[dict[str, Any]]] = {}
     for cat, entries in raw.items():
-        cat_upper = str(cat).strip().upper()
-        normalized[cat_upper] = []
-        for item in entries or []:
-            if isinstance(item, str):
-                normalized[cat_upper].append({"canonical": item.strip(), "aliases": []})
-            elif isinstance(item, dict) and item.get("canonical"):
-                normalized[cat_upper].append(
-                    {
-                        "canonical": str(item["canonical"]).strip(),
-                        "aliases": [str(a).strip() for a in (item.get("aliases") or []) if str(a).strip()],
-                    }
-                )
+        _merge_into(normalized, _normalize_category(cat), _normalize_entries(entries))
+    return normalized
+
+
+def _merge_into(
+    target: dict[str, list[dict[str, Any]]],
+    cat: str,
+    entries: list[dict[str, Any]],
+) -> None:
+    bucket = target.setdefault(cat, [])
+    for entry in entries:
+        existing = next((e for e in bucket if e["canonical"].casefold() == entry["canonical"].casefold()), None)
+        if existing is None:
+            bucket.append({"canonical": entry["canonical"], "aliases": list(entry["aliases"])})
+            continue
+        known = {a.casefold() for a in existing["aliases"]}
+        for alias in entry["aliases"]:
+            if alias.casefold() not in known:
+                existing["aliases"].append(alias)
+                known.add(alias.casefold())
+
+
+def _load_user_entities() -> dict[str, list[dict[str, Any]]]:
+    return _parse_entities_file(get_entities_path())
+
+
+def load_entities() -> dict[str, list[dict[str, Any]]]:
+    """Load dictionary entities from ~/.veil/config/entities.yaml merged with the repo's config/entities.yaml.
+
+    The runtime file is only seeded from the repo template once (on first run), so names that a user
+    later adds to the repo's ``config/entities.yaml`` (as that file's header instructs) used to be
+    silently ignored. Both files are now honoured; entries are de-duplicated case-insensitively.
+    """
+    normalized = _load_user_entities()
+    repo_file = _repo_config_dir() / "entities.yaml"
+    try:
+        same_file = repo_file.exists() and repo_file.resolve() == get_entities_path().resolve()
+    except OSError:
+        same_file = False
+    if repo_file.exists() and not same_file:
+        try:
+            repo_entities = _parse_entities_file(repo_file)
+        except (OSError, yaml.YAMLError):
+            repo_entities = {}
+        for cat, entries in repo_entities.items():
+            _merge_into(normalized, cat, entries)
     return normalized
 
 
@@ -138,7 +258,9 @@ def add_entity(category: str, canonical: str, aliases: list[str] | None = None) 
     canonical_clean = canonical.strip()
     alias_list = [a.strip() for a in (aliases or []) if a.strip() and a.strip().casefold() != canonical_clean.casefold()]
 
-    entities = load_entities()
+    # Only rewrite the user's own file (never fold the repo template into it)
+    entities = _load_user_entities()
+    cat = _normalize_category(cat)
     entities.setdefault(cat, [])
 
     for entry in entities[cat]:

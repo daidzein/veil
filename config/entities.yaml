@@ -1,0 +1,8 @@
+# Canonical categories: COMPANY, CLIENT, SUPPLIER, PRODUCT, PERSON
+# Add your real company, client, supplier, and product names here.
+entities:
+  COMPANY: []
+  CLIENT: []
+  SUPPLIER: []
+  PRODUCT: []
+  PERSON: []

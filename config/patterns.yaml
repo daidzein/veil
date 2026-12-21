@@ -1,0 +1,36 @@
+# Regex patterns applied in order after dictionary and vault entity matching
+patterns:
+  EMAIL:
+    regex: '\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'
+  PHONE:
+    regex: '(?<!\d)(?:\+62|62|0)8[1-9][0-9\-\s]{7,12}(?!\d)'
+  NPWP_NIK:
+    regex: '\b(?:\d{2}\.\d{3}\.\d{3}\.\d-\d{3}\.\d{3}|\d{16})\b'
+  BATCH:
+    regex: '\b(?:[A-Z]{2}\d{6}|LOT[-_ ]?[A-Z0-9]{4,12})\b'
+  SKU:
+    regex: '\bSKU[-_ ]?[A-Z0-9]{3,12}\b'
+
+# Structured spreadsheet column header matching (case-insensitive substring match)
+column_rules:
+  entity_columns:
+    CLIENT: ["customer", "client", "buyer", "pembeli", "pelanggan"]
+    SUPPLIER: ["supplier", "vendor", "pemasok", "manufacturer", "pabrik"]
+    PRODUCT: ["product", "nama barang", "item name", "material", "label", "produk"]
+    SKU: ["sku", "item code", "material code", "kode barang", "kode"]
+    BATCH: ["batch", "lot", "no batch", "batch no", "lot no"]
+    PERSON: ["pic", "contact", "sales", "qa", "nama", "person"]
+  price_columns:
+    - "price"
+    - "harga"
+    - "cost"
+    - "biaya"
+    - "amount"
+    - "total"
+    - "nilai"
+    - "subtotal"
+    - "unit price"
+    - "harga satuan"
+    - "idr"
+    - "usd"
+    - "rp"

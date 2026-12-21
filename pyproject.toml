@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "veil-mask"
+version = "0.1.0a1"
+description = "100% offline local data masking and unmasking CLI with proportional price scaling for Windows/PowerShell."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rich>=13.0.0",
+    "pyyaml>=6.0",
+    "openpyxl>=3.1.0",
+    "python-docx>=1.1.0",
+    "pdfplumber>=0.11.0",
+]
+
+[project.optional-dependencies]
+clipboard = ["pyperclip>=1.9.0"]
+pdf-redact = ["pymupdf>=1.24.0"]
+dev = ["pytest>=8.0.0", "reportlab>=4.0.0"]
+all = ["pyperclip>=1.9.0", "pymupdf>=1.24.0", "pytest>=8.0.0"]
+
+[project.scripts]
+veil = "veil.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
